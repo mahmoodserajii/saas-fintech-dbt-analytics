@@ -47,7 +47,7 @@ Each merchant includes:
 
 ## Data Generation (Python)
 
-Since no real dataset was available, realistic synthetic data was generated using Python.
+Since no real dataset was available, realistic synthetic data was generated using Python. You can see ipynb file on data_generator folder and run it in jupyter notebook.
 
 The simulation captures:
 
