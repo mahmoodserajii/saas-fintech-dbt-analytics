@@ -1,0 +1,13 @@
+# dbt
+target/
+dbt_packages/
+logs/
+package-lock.yml
+
+# Python env
+dbt_env/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db

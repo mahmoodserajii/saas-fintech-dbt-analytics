@@ -1,0 +1,117 @@
+version: 2
+
+models:
+
+  - name: stg_merchants
+    description: >
+      Cleans and standardizes merchant dimension data.
+
+      This model represents the core business entity and serves as the primary
+      reference table across the analytics layer. It includes lifecycle attributes
+      (signup, churn) and segmentation dimensions used in all downstream analyses.
+
+    columns:
+      - name: merchant_id
+        description: Unique identifier for each merchant.
+        tests:
+          - not_null
+          - unique
+
+      - name: signup_date
+        description: Date when the merchant registered on the platform.
+
+      - name: churn_date
+        description: Date when the merchant stopped using the service (if applicable).
+
+      - name: segment
+        description: Merchant segmentation category (e.g., SMB, Enterprise).
+
+      - name: country
+        description: Country of operation.
+
+      - name: acquisition_channel
+        description: Marketing channel responsible for acquiring the merchant.
+
+
+  - name: stg_transactions
+    description: >
+      Cleans transaction-level data and standardizes financial fields.
+
+      Each record represents a transaction event contributing to revenue.
+      This model is used to derive transaction-based revenue metrics.
+
+    columns:
+      - name: merchant_id
+        description: Identifier of the merchant generating the transaction.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_merchants')
+              field: merchant_id
+
+      - name: transaction_date
+        description: Date when the transaction occurred.
+        tests:
+          - not_null
+
+      - name: fee_revenue
+        description: Revenue earned from transaction fees.
+
+      - name: interchange_cost
+        description: Cost incurred for processing the transaction.
+
+
+  - name: stg_subscriptions
+    description: >
+      Cleans subscription data representing recurring revenue streams.
+
+      Each record defines a subscription period for a merchant, which is later
+      expanded into monthly revenue contributions.
+
+    columns:
+      - name: merchant_id
+        description: Identifier of the subscribed merchant.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_merchants')
+              field: merchant_id
+
+      - name: start_date
+        description: Subscription start date.
+        tests:
+          - not_null
+
+      - name: end_date
+        description: Subscription end date (null if active).
+
+      - name: price
+        description: Monthly subscription fee.
+
+
+  - name: stg_marketing_spend
+    description: >
+      Cleans marketing spend data capturing acquisition efforts.
+
+      Each record represents a marketing event tied to a merchant and channel,
+      used to compute CAC and analyze marketing efficiency.
+
+    columns:
+      - name: merchant_id
+        description: Identifier of the targeted merchant.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_merchants')
+              field: merchant_id
+
+      - name: channel
+        description: Marketing channel used (e.g., paid ads, organic, referral).
+
+      - name: marketing_spend
+        description: Amount spent for the marketing event.
+
+      - name: event_date
+        description: Date of the marketing activity.
+        tests:
+          - not_null

@@ -1,0 +1,17 @@
+version: 2
+
+exposures:
+  - name: executive_dashboard
+    type: dashboard
+    description: >
+      Executive dashboard tracking revenue growth, unit economics,
+      and marketing efficiency.
+
+    depends_on:
+      - ref('fct_mrr')
+      - ref('fct_unit_economics')
+      - ref('fct_channel_profitability')
+      - ref('fct_ltv_projection')
+
+    owner:
+      name: Mahmood

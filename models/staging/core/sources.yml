@@ -1,0 +1,26 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: public                         
+    description: >
+      Raw source data generated from the Python script.
+      These are the base tables containing merchants, transactions, subscriptions, and marketing spend.
+
+    tables:
+      - name: dim_merchants
+        description: "Merchant dimension table"
+        columns:
+          - name: merchant_id
+            tests:
+              - unique
+              - not_null
+
+      - name: fact_marketing_spend
+        description: "Marketing touchpoints and spend"
+
+      - name: fact_transactions
+        description: "Raw transactional data"
+
+      - name: fact_subscriptions
+        description: "Subscription information per merchant"

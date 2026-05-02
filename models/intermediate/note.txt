@@ -1,0 +1,530 @@
+stg_marketing_spend:
+SELECT
+    merchant_id,
+    channel,
+    marketing_spend::numeric,
+    event_date::date
+FROM fact_marketing_spend
+
+
+stg_merchants:
+SELECT
+    merchant_id,
+    NULLIF(signup_date, '')::date AS signup_date,
+    NULLIF(churn_date, '')::date AS churn_date,
+    segment,
+    country,
+    acquisition_channel
+FROM {{ source('raw', 'dim_merchants') }}
+
+
+stg_subscriptions:
+SELECT
+    merchant_id,
+
+    NULLIF(start_date, '')::date AS start_date,
+
+    NULLIF(end_date, '')::date AS end_date,
+
+    price
+FROM {{ source('raw', 'fact_subscriptions') }}
+
+
+
+stg_transactions:
+SELECT
+    merchant_id,
+    transaction_date::date AS transaction_date,
+    fee_revenue,
+    interchange_cost
+FROM fact_transactions
+
+
+
+int_cac:
+
+SELECT 
+    m.merchant_id,
+    m.segment,
+    m.signup_date,
+    m.acquisition_channel,
+    SUM(ms.marketing_spend)::numeric AS total_cac
+FROM {{ ref('stg_merchants') }} m
+LEFT JOIN {{ ref('stg_marketing_spend') }} ms
+    USING (merchant_id)
+GROUP BY 1,2,3,4
+
+int_channel_revenue:
+
+SELECT
+    ft.acquisition_channel,
+    tr.month_date AS revenue_month,
+    SUM(tr.total_revenue) AS revenue_generated
+FROM {{ ref('int_total_revenue') }} tr
+JOIN {{ ref('int_first_touch') }} ft
+    ON tr.merchant_id = ft.merchant_id
+WHERE tr.month_date >= ft.first_touch_date
+GROUP BY 1,2
+
+int_channel_spend:
+SELECT 
+    channel,
+    {{ month_trunc('event_date') }}::date AS spend_month,
+    SUM(marketing_spend) AS total_spend
+FROM {{ ref('stg_marketing_spend') }}
+GROUP BY 1,2
+
+
+
+int_cohort_activity:
+WITH signup_cohort AS (
+    SELECT
+        merchant_id,
+        segment,
+        DATE_TRUNC('month', signup_date)::date AS cohort_month
+    FROM {{ ref('stg_merchants') }}
+)
+
+SELECT
+    c.merchant_id,
+    c.segment,
+    c.cohort_month,
+    r.month_date,
+    r.total_revenue,
+
+    EXTRACT(YEAR FROM AGE(r.month_date, c.cohort_month)) * 12 +
+    EXTRACT(MONTH FROM AGE(r.month_date, c.cohort_month)) AS month_number
+
+FROM signup_cohort c
+LEFT JOIN {{ ref('int_monthly_revenue') }} r
+    ON c.merchant_id = r.merchant_id
+
+
+int_cohort_curve:
+SELECT 
+    ca.cohort_month,
+    ca.segment,
+    ca.month_number,
+
+    (COUNT(DISTINCT ca.merchant_id) 
+        FILTER (WHERE ca.total_revenue > 0)::float 
+        / cs.cohort_size)::numeric AS retention_rate,
+
+    (AVG(ca.total_revenue) 
+        FILTER (WHERE ca.total_revenue > 0))::numeric AS avg_monthly_profit
+
+FROM {{ ref('int_cohort_activity') }} ca
+JOIN {{ ref('int_cohort_size') }} cs
+    ON ca.cohort_month = cs.cohort_month
+    AND ca.segment = cs.segment
+
+WHERE ca.month_number >= 0
+
+GROUP BY 1,2,3, cs.cohort_size
+
+
+int_cohort_size:
+SELECT 
+    DATE_TRUNC('month', signup_date)::date AS cohort_month,
+    segment,
+    COUNT(DISTINCT merchant_id) AS cohort_size
+FROM {{ ref('stg_merchants') }}
+GROUP BY 1,2
+
+
+int_cumulative_revenue:
+WITH base AS (
+    SELECT * FROM {{ ref('int_total_revenue') }}
+)
+
+SELECT
+    merchant_id,
+    month_date,
+    total_revenue,
+
+    SUM(total_revenue) OVER (
+        PARTITION BY merchant_id
+        ORDER BY month_date
+        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS cum_revenue
+
+FROM base
+
+int_first_touch:
+WITH ranked AS (
+    SELECT
+        merchant_id,
+        channel,
+        event_date,
+        ROW_NUMBER() OVER (
+            PARTITION BY merchant_id
+            ORDER BY event_date
+        ) AS rn
+    FROM {{ ref('stg_marketing_spend') }}
+)
+
+SELECT
+    merchant_id,
+    channel AS acquisition_channel,
+    event_date AS first_touch_date
+FROM ranked
+WHERE rn = 1
+
+
+int_ltv:
+WITH monthly_revenue AS (
+    SELECT
+        merchant_id,
+        SUM(total_revenue) AS lifetime_revenue
+    FROM {{ ref('int_total_revenue') }}
+    GROUP BY 1
+)
+
+SELECT
+    m.merchant_id,
+    m.segment,
+    m.acquisition_channel,
+    COALESCE(r.lifetime_revenue, 0)::numeric AS ltv
+FROM {{ ref('stg_merchants') }} m
+LEFT JOIN monthly_revenue r
+    ON m.merchant_id = r.merchant_id
+
+
+int_monthly_revenue:
+WITH monthly_revenue AS (
+    SELECT
+        merchant_id,
+        SUM(total_revenue) AS lifetime_revenue
+    FROM {{ ref('int_total_revenue') }}
+    GROUP BY 1
+)
+
+SELECT
+    m.merchant_id,
+    m.segment,
+    m.acquisition_channel,
+    COALESCE(r.lifetime_revenue, 0)::numeric AS ltv
+FROM {{ ref('stg_merchants') }} m
+LEFT JOIN monthly_revenue r
+    ON m.merchant_id = r.merchant_id
+
+
+int_subscription_revenue:
+WITH date_series AS (
+    SELECT 
+        GENERATE_SERIES(
+            MIN(DATE_TRUNC('month', start_date)),
+            DATE_TRUNC('month', CURRENT_DATE),
+            '1 month'
+        )::date AS month_date
+    FROM {{ ref('stg_subscriptions') }}
+),
+
+subs_expanded AS (
+    SELECT 
+        s.merchant_id,
+        ds.month_date,
+        s.price
+    FROM {{ ref('stg_subscriptions') }} s
+    JOIN date_series ds
+        ON ds.month_date >= DATE_TRUNC('month', s.start_date)
+        AND ds.month_date <= COALESCE(
+            DATE_TRUNC('month', s.end_date), 
+            CURRENT_DATE
+        )
+)
+
+SELECT
+    merchant_id,
+    month_date,
+    SUM(price) AS subs_revenue
+FROM subs_expanded
+GROUP BY 1,2
+order by 1,2
+
+
+int_total_revenue:
+WITH subs AS (
+    SELECT * FROM {{ ref('int_subscription_revenue') }}
+),
+
+trx AS (
+    SELECT * FROM {{ ref('int_transaction_revenue') }}
+)
+
+SELECT
+    COALESCE(subs.merchant_id, trx.merchant_id) AS merchant_id,
+    COALESCE(subs.month_date, trx.month_date) AS month_date,
+    COALESCE(subs.subs_revenue, 0) + COALESCE(trx.trx_revenue, 0) AS total_revenue
+FROM subs
+FULL OUTER JOIN trx
+    ON subs.merchant_id = trx.merchant_id
+   AND subs.month_date = trx.month_date
+
+
+int_transaction_revenue:
+WITH transactions AS (
+    SELECT * FROM {{ ref('stg_transactions') }}
+)
+
+SELECT
+    merchant_id,
+    DATE_TRUNC('month', transaction_date)::date AS month_date,
+    SUM(fee_revenue - interchange_cost) AS trx_revenue
+FROM transactions
+GROUP BY 1,2
+
+
+
+fct_channel_profitability:
+SELECT
+    s.channel,
+    s.spend_month,
+    s.total_spend,
+    COALESCE(SUM(r.revenue_generated), 0) AS total_revenue,
+
+    -- ROMI
+    ROUND(
+        COALESCE(SUM(r.revenue_generated), 0)::numeric 
+        / NULLIF(s.total_spend, 0),
+    2) AS romi,
+
+    -- Contribution Margin
+    ROUND(
+        (COALESCE(SUM(r.revenue_generated), 0) - s.total_spend)::numeric,
+    2) AS contribution_margin
+
+FROM {{ ref('int_channel_spend') }} s
+LEFT JOIN {{ ref('int_channel_revenue') }} r
+    ON s.channel = r.acquisition_channel
+   AND r.revenue_month >= s.spend_month   
+
+GROUP BY 1,2,3
+ORDER BY s.spend_month DESC, romi DESC
+
+
+
+fct_cohort_retention:
+SELECT
+    s.channel,
+    s.spend_month,
+    s.total_spend,
+    COALESCE(SUM(r.revenue_generated), 0) AS total_revenue,
+
+    -- ROMI
+    ROUND(
+        COALESCE(SUM(r.revenue_generated), 0)::numeric 
+        / NULLIF(s.total_spend, 0),
+    2) AS romi,
+
+    -- Contribution Margin
+    ROUND(
+        (COALESCE(SUM(r.revenue_generated), 0) - s.total_spend)::numeric,
+    2) AS contribution_margin
+
+FROM {{ ref('int_channel_spend') }} s
+LEFT JOIN {{ ref('int_channel_revenue') }} r
+    ON s.channel = r.acquisition_channel
+   AND r.revenue_month >= s.spend_month   
+
+GROUP BY 1,2,3
+ORDER BY s.spend_month DESC, romi DESC
+
+
+fct_ltv_projection:
+WITH curve AS (
+    SELECT * FROM {{ ref('int_cohort_curve') }}
+),
+
+cac AS (
+    SELECT 
+        DATE_TRUNC('month', signup_date)::date AS cohort_month,
+        segment,
+        AVG(total_cac)::numeric AS avg_cac
+    FROM {{ ref('int_cac') }}
+    GROUP BY 1,2
+)
+
+SELECT 
+    c.cohort_month,
+    c.segment,
+    ROUND(SUM(c.retention_rate * c.avg_monthly_profit)
+         FILTER (WHERE c.month_number <= 12), 2) AS ltv_12m,
+    ROUND(SUM(c.retention_rate * c.avg_monthly_profit)
+         FILTER (WHERE c.month_number <= 24), 2) AS ltv_24m,
+    ROUND(SUM(c.retention_rate * c.avg_monthly_profit) 
+         FILTER (WHERE c.month_number <= 24)/ NULLIF(cac.avg_cac, 0), 2) AS ltv_cac_ratio_24m
+FROM curve c
+LEFT JOIN cac
+    ON c.cohort_month = cac.cohort_month
+    AND c.segment = cac.segment
+
+GROUP BY 1,2, cac.avg_cac
+ORDER BY 1 DESC, 2
+
+fct_ltv:
+WITH trx AS (
+    SELECT
+        merchant_id,
+        SUM(fee_revenue - interchange_cost) AS trx_revenue
+    FROM {{ ref('stg_transactions') }}
+    GROUP BY 1
+),
+
+subs AS (
+    SELECT
+        merchant_id,
+        SUM(price * (
+            EXTRACT(YEAR FROM AGE(COALESCE(end_date, CURRENT_DATE), start_date)) * 12 +
+            EXTRACT(MONTH FROM AGE(COALESCE(end_date, CURRENT_DATE), start_date))
+        )) AS subs_revenue
+    FROM {{ ref('stg_subscriptions') }}
+    GROUP BY 1
+),
+
+cac AS (
+    SELECT
+        merchant_id,
+        SUM(marketing_spend) AS total_cac
+    FROM {{ ref('stg_marketing_spend') }}
+    GROUP BY 1
+)
+
+SELECT
+    m.segment,
+    m.acquisition_channel,
+
+    AVG(COALESCE(trx.trx_revenue,0) + COALESCE(subs.subs_revenue,0)) AS avg_ltv,
+    AVG(cac.total_cac) AS avg_cac,
+
+    AVG(COALESCE(trx.trx_revenue,0) + COALESCE(subs.subs_revenue,0))
+    / NULLIF(AVG(cac.total_cac),0) AS ltv_cac_ratio
+
+FROM {{ ref('stg_merchants') }} m
+LEFT JOIN trx USING (merchant_id)
+LEFT JOIN subs USING (merchant_id)
+LEFT JOIN cac USING (merchant_id)
+
+GROUP BY 1,2
+
+
+fct_mrr:
+WITH revenue AS (
+    SELECT *
+    FROM {{ ref('int_monthly_revenue') }}
+),
+
+lagged AS (
+    SELECT
+        merchant_id,
+        month_date,
+        total_revenue,
+        LAG(total_revenue) OVER (
+            PARTITION BY merchant_id ORDER BY month_date
+        ) AS prev_revenue
+    FROM revenue
+),
+
+movements AS (
+    SELECT
+        month_date,
+
+        SUM(total_revenue) AS total_mrr,
+
+        SUM(CASE WHEN COALESCE(prev_revenue,0)=0 AND total_revenue>0 THEN total_revenue ELSE 0 END) AS new_mrr,
+
+        SUM(CASE WHEN total_revenue > prev_revenue THEN total_revenue - prev_revenue ELSE 0 END) AS expansion_mrr,
+
+        SUM(CASE WHEN total_revenue < prev_revenue AND total_revenue > 0 THEN prev_revenue - total_revenue ELSE 0 END) AS contraction_mrr,
+
+        SUM(CASE WHEN prev_revenue > 0 AND total_revenue = 0 THEN prev_revenue ELSE 0 END) AS churn_mrr
+
+    FROM lagged
+    GROUP BY 1
+)
+
+SELECT
+    *,
+    total_mrr - LAG(total_mrr) OVER (ORDER BY month_date) AS delta_mrr,
+    new_mrr + expansion_mrr - contraction_mrr - churn_mrr AS delta_check
+FROM movements
+
+
+fct_payback:
+WITH cac AS (
+    SELECT 
+        merchant_id,
+        SUM(marketing_spend) AS total_cac
+    FROM {{ ref('stg_marketing_spend') }}
+    GROUP BY 1
+),
+
+revenue AS (
+    SELECT * FROM {{ ref('int_cumulative_revenue') }}
+),
+
+base AS (
+    SELECT
+        r.merchant_id,
+        r.month_date,
+        r.cum_revenue,
+        c.total_cac,
+        m.signup_date,
+        m.segment,
+        m.acquisition_channel,
+        m.churn_date
+    FROM revenue r
+    LEFT JOIN cac c
+        ON r.merchant_id = c.merchant_id
+    LEFT JOIN {{ ref('stg_merchants') }} m
+        ON r.merchant_id = m.merchant_id
+),
+
+payback_calc AS (
+    SELECT
+        *,
+        CASE 
+            WHEN cum_revenue >= total_cac THEN month_date 
+        END AS payback_month
+    FROM base
+)
+
+SELECT
+    merchant_id,
+    segment,
+    acquisition_channel,
+    signup_date,
+    churn_date,
+    total_cac,
+    MAX(cum_revenue) AS lifetime_revenue,
+
+    MIN(payback_month) AS payback_month,
+
+    EXTRACT(YEAR FROM AGE(
+        MIN(payback_month),
+        signup_date
+    )) * 12 +
+    EXTRACT(MONTH FROM AGE(
+        MIN(payback_month),
+        signup_date
+    )) AS payback_period_months
+
+FROM payback_calc
+GROUP BY 1,2,3,4,5,6
+
+fct_unit_economics:
+SELECT
+    m.segment,
+    m.acquisition_channel,
+    COUNT(m.merchant_id) AS total_merchants,
+    round(AVG(l.ltv)::numeric,2) AS avg_ltv,
+    round(AVG(c.total_cac)::numeric,2) AS avg_cac,
+    round(AVG(l.ltv)::numeric / NULLIF(AVG(c.total_cac)::numeric, 0),2) AS ltv_cac_ratio,
+    round(SUM(CASE WHEN l.ltv > c.total_cac THEN 1 ELSE 0 END)::numeric 
+        / COUNT(*),2) AS profitable_ratio
+
+FROM {{ ref('stg_merchants') }} m
+LEFT JOIN {{ ref('int_ltv') }} l USING (merchant_id)
+LEFT JOIN {{ ref('int_cac') }} c USING (merchant_id)
+GROUP BY 1,2
+ORDER BY ltv_cac_ratio DESC

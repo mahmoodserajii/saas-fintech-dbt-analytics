@@ -1,0 +1,43 @@
+# dbt_project.yml
+
+name: 'saas_fintech_analytics'
+version: '1.0.0'
+config-version: 2
+
+profile: 'new_project'
+
+# Where dbt should look for files
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# =============================================
+# Model Configurations by Layer
+# =============================================
+models:
+  new_project:
+    
+    # Staging models → usually views (light transformation)
+    staging:
+      +materialized: view
+      +schema: staging
+
+    # Intermediate models → tables (heavy transformations, reusable logic)
+    intermediate:
+      +materialized: table
+      +schema: intermediate
+
+    # Mart / Fact & Dimension models → tables (business-facing)
+    marts:
+      +materialized: table
+      +schema: mart
+
+    # Optional: You can also configure the schema.yml at root level if needed
+    +schema: mart   # fallback

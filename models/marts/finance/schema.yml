@@ -1,0 +1,98 @@
+version: 2
+
+models:
+
+  - name: fct_mrr
+    description: >
+      Monthly Recurring Revenue (MRR) model capturing revenue dynamics.
+
+      Breaks revenue into:
+      - New
+      - Expansion
+      - Contraction
+      - Churn
+
+    columns:
+      - name: month_date
+        tests: [not_null, unique]
+
+      - name: total_mrr
+      - name: new_mrr
+      - name: expansion_mrr
+      - name: contraction_mrr
+      - name: churn_mrr
+
+
+  - name: fct_ltv
+    description: >
+      Aggregated LTV and CAC metrics by segment and acquisition channel.
+
+    columns:
+      - name: segment
+      - name: acquisition_channel
+      - name: avg_ltv
+      - name: avg_cac
+      - name: ltv_cac_ratio
+
+
+  - name: fct_unit_economics
+    description: >
+      Core unit economics evaluating merchant profitability.
+
+    columns:
+      - name: segment
+      - name: acquisition_channel
+      - name: total_merchants
+      - name: avg_ltv
+      - name: avg_cac
+      - name: ltv_cac_ratio
+      - name: profitable_ratio
+
+
+  - name: fct_payback
+    description: >
+      Calculates time required to recover customer acquisition cost.
+
+    columns:
+      - name: merchant_id
+        tests: [not_null, unique]
+
+      - name: payback_period_months
+      - name: total_cac
+      - name: lifetime_revenue
+
+
+  - name: fct_channel_profitability
+    description: >
+      Evaluates marketing efficiency using revenue vs spend.
+
+    columns:
+      - name: channel
+      - name: spend_month
+      - name: total_spend
+      - name: total_revenue
+      - name: romi
+      - name: contribution_margin
+
+
+  - name: fct_ltv_projection
+    description: >
+      Projects LTV based on cohort retention and monetization curves.
+
+    columns:
+      - name: cohort_month
+      - name: segment
+      - name: ltv_12m
+      - name: ltv_24m
+      - name: ltv_cac_ratio_24m
+
+
+  - name: fct_cohort_retention
+    description: >
+      Cohort retention and monetization curves over time.
+
+    columns:
+      - name: cohort_month
+      - name: segment
+      - name: month_number
+      - name: retention_rate

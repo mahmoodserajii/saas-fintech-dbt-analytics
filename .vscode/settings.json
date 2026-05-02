@@ -1,0 +1,16 @@
+{
+  "dbt.dbtPythonPathOverride": "C:\\Users\\Smahm\\AppData\\Local\\Programs\\Python\\Python310\\python.exe",
+  "sqltools.connections": [
+    {
+      "ssh": "Disabled",
+      "previewLimit": 50,
+      "server": "localhost",
+      "port": 5432,
+      "driver": "PostgreSQL",
+      "name": "postgres",
+      "database": "sumup2",
+      "username": "postgres",
+      "password": "1234"
+    }
+  ]
+}

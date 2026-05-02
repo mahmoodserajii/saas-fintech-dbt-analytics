@@ -1,0 +1,155 @@
+version: 2
+
+models:
+  - name: int_total_revenue
+    description: >
+      Core revenue model combining all monetization streams into a unified monthly
+      revenue metric per merchant.
+
+      This model integrates:
+      - Transaction revenue (net of interchange costs)
+      - Subscription revenue (recurring SaaS fees)
+
+      It acts as the single source of truth for all revenue-based analytics,
+      including MRR, LTV, cohort analysis, and payback calculations.
+
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [merchant_id, month_date]
+
+    columns:
+      - name: merchant_id
+        description: Unique identifier for each merchant.
+        tests: [not_null]
+
+      - name: month_date
+        description: Month of revenue recognition (time grain = month).
+        tests: [not_null]
+
+      - name: total_revenue
+        description: Total monthly revenue (transaction + subscription).
+
+  - name: int_transaction_revenue
+    description: >
+      Aggregates raw transaction data into monthly net transaction revenue per merchant.
+
+    columns:
+      - name: merchant_id
+        tests: [not_null]
+
+      - name: month_date
+        description: Month of transaction activity.
+
+      - name: trx_revenue
+        description: Net transaction revenue (fees minus interchange costs).
+
+  - name: int_subscription_revenue
+    description: >
+      Expands subscription periods into monthly recurring revenue contributions.
+
+    columns:
+      - name: merchant_id
+      - name: month_date
+      - name: subs_revenue
+        description: Monthly subscription revenue.
+
+  - name: int_cumulative_revenue
+    description: >
+      Computes cumulative revenue per merchant over time.
+
+      Used to calculate payback period and lifetime monetization.
+
+    columns:
+      - name: merchant_id
+      - name: month_date
+      - name: cum_revenue
+        description: Running total revenue per merchant.
+
+  - name: int_cac
+    description: >
+      Calculates Customer Acquisition Cost (CAC) per merchant based on total marketing spend.
+
+    columns:
+      - name: merchant_id
+        tests: [not_null]
+
+      - name: acquisition_channel
+        description: Channel used to acquire the merchant.
+
+      - name: total_cac
+        description: Total marketing spend per merchant.
+
+  - name: int_ltv
+    description: >
+      Computes Lifetime Value (LTV) per merchant as total accumulated revenue.
+
+    columns:
+      - name: merchant_id
+        tests: [not_null]
+
+      - name: ltv
+        description: Total lifetime revenue per merchant.
+
+  - name: int_first_touch
+    description: >
+      Identifies the first marketing interaction (first-touch attribution) per merchant.
+
+    columns:
+      - name: merchant_id
+        tests: [not_null, unique]
+
+      - name: acquisition_channel
+        description: First-touch acquisition channel.
+
+      - name: first_touch_date
+        description: Date of first marketing interaction.
+
+  - name: int_channel_spend
+    description: >
+      Aggregates marketing spend by channel and month.
+
+    columns:
+      - name: channel
+      - name: spend_month
+      - name: total_spend
+
+  - name: int_channel_revenue
+    description: >
+      Attributes revenue to acquisition channels using first-touch attribution.
+
+    columns:
+      - name: acquisition_channel
+      - name: revenue_month
+      - name: revenue_generated
+
+  - name: int_cohort_size
+    description: >
+      Counts merchants per signup cohort (by month and segment).
+
+    columns:
+      - name: cohort_month
+      - name: segment
+      - name: cohort_size
+
+  - name: int_cohort_activity
+    description: >
+      Tracks merchant revenue activity relative to their signup cohort over time.
+
+    columns:
+      - name: merchant_id
+      - name: cohort_month
+      - name: month_number
+        description: Number of months since signup.
+      - name: total_revenue
+
+  - name: int_cohort_curve
+    description: >
+      Generates cohort retention and monetization curves.
+
+    columns:
+      - name: cohort_month
+      - name: segment
+      - name: month_number
+      - name: retention_rate
+      - name: avg_monthly_profit
